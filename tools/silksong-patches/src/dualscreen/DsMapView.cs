@@ -36,7 +36,7 @@
 // One thing here is NOT ours: whether the zone's objects are active. That is
 // EnsureContent's problem, and it is the only place this file touches the game.
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if (UNITY_ANDROID && !UNITY_EDITOR) || SILKSCREEN_STEAM
 using System;
 using System.Reflection;
 using UnityEngine;
@@ -225,6 +225,27 @@ public class DsMapView
             Mathf.Approximately(ls.z, 1f)) return;
         t.localScale = new Vector3(1f / ls.x, 1f / ls.y, 1f / ls.z);
     }
+
+#if SILKSCREEN_STEAM
+    // Steam probe owns only its offscreen cameras. If we prepared a quick map,
+    // undo that temporary display state without closing a map the player opened.
+    public void SuspendSteam()
+    {
+        SetVisible(false);
+        if (_contentOk && _map != null && !GameMapShowing)
+        {
+            try { _map.CloseQuickMap(); }
+            catch (Exception e) { Debug.LogWarning("[DsMap] Steam teardown: " + e.Message); }
+        }
+        _contentOk = false;
+        _forceAssert = true;
+        _nextAssert = 0f;
+    }
+
+    public bool SteamFrameReady => _rooms != null && _rooms.enabled &&
+        _decor != null && _decor.enabled && !_contentDark &&
+        Time.unscaledTime >= _settleUntil;
+#endif
 
     public void Destroy()
     {

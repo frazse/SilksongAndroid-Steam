@@ -38,7 +38,7 @@
 //   QuestManager.GetAcceptedQuests()-> static version-keyed cache      avoid
 //   CollectableItemManager.GetCollectedItems() -> cache + Version bump UNSAFE
 
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if (UNITY_ANDROID && !UNITY_EDITOR) || SILKSCREEN_STEAM
 using UnityEngine;
 
 public static class DsGameData

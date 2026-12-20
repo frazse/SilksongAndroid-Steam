@@ -15,13 +15,16 @@
 struct Frame {
     QImage image;
     int sequence=0, touches=0;
+    QByteArray state="probe";
 };
 static Frame decode(const QByteArray &packet, const QByteArray &token) {
     if (packet.size()>60000 || token.isEmpty()) return {};
     int newline=packet.indexOf('\n');
     if (newline<0 || newline>160) return {};
     auto fields=packet.left(newline).split(' ');
-    if (fields.size()!=4 || fields[0]!="SDS1" || fields[1]!=token) return {};
+    if ((fields.size()!=4 && fields.size()!=5) || fields[0]!="SDS1" || fields[1]!=token) return {};
+    QByteArray state=fields.size()==5?fields[4]:QByteArray("probe");
+    if (state!="probe" && state!="map" && state!="menu" && state!="nomap" && state!="waiting" && state!="error") return {};
     bool seqOk=false, touchOk=false;
     int seq=fields[2].toInt(&seqOk), touches=fields[3].toInt(&touchOk);
     if (!seqOk || !touchOk || seq<1 || touches<0) return {};
@@ -29,13 +32,13 @@ static Frame decode(const QByteArray &packet, const QByteArray &token) {
     QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer,"JPEG");
     auto size=reader.size();
-    if (!size.isValid() || size.width()>512 || size.height()>512) return {};
-    return {reader.read(),seq,touches};
+    if (!size.isValid() || size.width()>768 || size.height()>768) return {};
+    return {reader.read(),seq,touches,state};
 }
 class Panel : public QWidget {
 public:
     Panel(quint16 port, QByteArray token): token_(token) {
-        setWindowTitle("Silksong Steam - Display probe");
+        setWindowTitle("Silksong Steam");
         resize(620,540);
         if (!sock_.bind(QHostAddress::LocalHost,port,QUdpSocket::DontShareAddress))
             std::fprintf(stderr,"Could not bind probe port\n");
@@ -68,8 +71,26 @@ protected:
             p.drawText(r,Qt::AlignCenter,text);
         };
         bool live=age_.isValid() && age_.elapsed()<2000;
+        if (live && frame_.state=="map") {
+            label({12,5,596,35},"Area map",22,Qt::white);
+            QSizeF size=frame_.image.size();
+            size.scale(QSizeF(600,474),Qt::KeepAspectRatio);
+            imageRect_=QRectF(QPointF(310-size.width()/2,40+(474-size.height())/2),size);
+            p.drawImage(imageRect_,frame_.image);
+            label({12,514,596,24},"Live map  ·  Preview",15,QColor("#b7c0cf"));
+            return;
+        }
+        if (live && (frame_.state=="menu" || frame_.state=="nomap" || frame_.state=="waiting")) {
+            imageRect_=QRectF();
+            label({12,15,596,45},"Silksong Steam",27,Qt::white);
+            QString status=frame_.state=="menu"?"Load a save to show the map":
+                frame_.state=="nomap"?"No map unlocked for this area":"Waiting for the area map";
+            label({12,200,596,100},status,24,QColor("#b7c0cf"));
+            label({12,500,596,30},QString("Connected · frame %1").arg(frame_.sequence),16,QColor("#70dbb0"));
+            return;
+        }
         label({12,15,596,45},"Silksong Steam - transport probe",25,Qt::white);
-        label({12,60,596,35},live?"Unity frame received":"Waiting for Unity plugin",20,live?QColor("#70dbb0"):QColor("#d0b180"));
+        label({12,60,596,35},live?(frame_.state=="error"?"Map adapter failed; probe active":"Unity frame received"):"Waiting for Unity plugin",20,live?QColor("#70dbb0"):QColor("#d0b180"));
         imageRect_=QRectF(110,106,400,350);
         if (live) p.drawImage(imageRect_,frame_.image);
         else p.fillRect(imageRect_,QColor("#263440"));
@@ -77,7 +98,7 @@ protected:
         label({12,500,596,30},"Tap the colour field to test touch",17,QColor("#b7c0cf"));
     }
     void mousePressEvent(QMouseEvent *e) override {
-        if (e->button()!=Qt::LeftButton || !age_.isValid() || age_.elapsed()>=2000) return;
+        if (e->button()!=Qt::LeftButton || !age_.isValid() || age_.elapsed()>=2000 || (frame_.state!="probe" && frame_.state!="error")) return;
         const double scale=qMin(width()/620.0,height()/540.0);
         QPointF point=e->position()/scale-QPointF((width()/scale-620)/2,(height()/scale-540)/2);
         if (!imageRect_.contains(point)) return;
@@ -103,7 +124,8 @@ int main(int argc,char **argv) {
         QByteArray bytes; QBuffer buffer(&bytes);
         if (!buffer.open(QIODevice::WriteOnly) || !test.save(&buffer,"JPEG")) return 1;
         auto good=decode("SDS1 demo 1 2\n"+bytes,"demo");
-        return good.image.size()!=test.size() || good.touches!=2 || !decode("SDS1 wrong 1 2\n"+bytes,"demo").image.isNull();
+        auto mapped=decode("SDS1 demo 2 0 map\n"+bytes,"demo");
+        return good.image.size()!=test.size() || good.touches!=2 || mapped.state!="map" || mapped.image.isNull() || !decode("SDS1 wrong 1 2\n"+bytes,"demo").image.isNull();
     }
     bool ok=false; int port=parser.value("port").toInt(&ok);
     auto token=qgetenv("SILKSCREEN_TOKEN");

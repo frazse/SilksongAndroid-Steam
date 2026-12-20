@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace SilksongSteam
 {
-    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam display probe", "0.1.0")]
+    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam map companion", "0.2.0")]
     public sealed class Probe : BaseUnityPlugin
     {
         private UdpClient udp;
@@ -21,6 +21,11 @@ namespace SilksongSteam
         private int sequence, touches;
         private float touchX = .4f, touchY = .6f;
         private bool failed;
+        private MapAdapter map;
+        private bool mapDisabled;
+        private bool mapStarted;
+        private string mapState = "probe";
+        private Texture2D mapImage;
 
         private void Awake()
         {
@@ -72,22 +77,60 @@ namespace SilksongSteam
                         || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) continue;
                     touchX = x; touchY = y; ++touches;
                 }
+                RenderTexture mapTexture = null;
+                if (Environment.GetEnvironmentVariable("SILKSCREEN_MAP") != "0" && !mapDisabled)
+                {
+                    try
+                    {
+                        if (!mapStarted && Time.unscaledTime >= nextFrame)
+                        {
+                            mapStarted = true;
+                            map = new MapAdapter(transform);
+                            mapImage = new Texture2D(620, 540, TextureFormat.RGB24, false);
+                            Logger.LogInfo("Upstream area-map adapter initialized.");
+                        }
+                        if (map != null)
+                        {
+                            mapTexture = map.Tick();
+                            mapState = map.State;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        mapDisabled = true;
+                        mapState = "error";
+                        Logger.LogWarning("Map adapter disabled; keeping render probe: " + ex);
+                        ReleaseMap();
+                    }
+                }
                 if (Time.unscaledTime < nextFrame) return;
                 nextFrame = Time.unscaledTime + .2f;
-                // Low-rate synthetic camera output: no game content or asset export.
+                // Synthetic fallback when no owned area map is available. The live map stays on loopback.
                 cameraProbe.backgroundColor = new Color(.15f + touchX * .65f, .15f + touchY * .65f,
                     .4f + .3f * Mathf.Sin(Time.unscaledTime));
                 var previous = RenderTexture.active;
                 try
                 {
-                    cameraProbe.Render();
-                    RenderTexture.active = target;
-                    image.ReadPixels(new Rect(0, 0, 320, 280), 0, 0, false);
-                    image.Apply(false);
+                    if (mapTexture != null)
+                    {
+                        RenderTexture.active = mapTexture;
+                        mapImage.ReadPixels(new Rect(0, 0, 620, 540), 0, 0, false);
+                        mapImage.Apply(false);
+                    }
+                    else
+                    {
+                        cameraProbe.Render();
+                        RenderTexture.active = target;
+                        image.ReadPixels(new Rect(0, 0, 320, 280), 0, 0, false);
+                        image.Apply(false);
+                    }
                 }
                 finally { RenderTexture.active = previous; }
-                byte[] jpg = ImageConversion.EncodeToJPG(image, 70);
-                byte[] header = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} {touches}\n");
+                byte[] header = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} {touches} {mapState}\n");
+                Texture2D output = mapTexture != null ? mapImage : image;
+                byte[] jpg = ImageConversion.EncodeToJPG(output, 70);
+                if (jpg.Length + header.Length > 60000) jpg = ImageConversion.EncodeToJPG(output, 45);
+                if (jpg.Length + header.Length > 60000) jpg = ImageConversion.EncodeToJPG(output, 25);
                 if (jpg.Length + header.Length > 60000) return;
                 byte[] packet = new byte[header.Length + jpg.Length];
                 Buffer.BlockCopy(header, 0, packet, 0, header.Length);
@@ -107,8 +150,16 @@ namespace SilksongSteam
             Release();
         }
 
+        private void ReleaseMap()
+        {
+            try { map?.Dispose(); } catch (Exception ex) { Logger.LogWarning("Map cleanup: " + ex); }
+            map = null;
+            if (mapImage != null) { Destroy(mapImage); mapImage = null; }
+        }
+
         private void Release()
         {
+            ReleaseMap();
             udp?.Close(); udp = null;
             if (cameraProbe != null) { cameraProbe.targetTexture = null; Destroy(cameraProbe.gameObject); cameraProbe = null; }
             if (target != null) { target.Release(); Destroy(target); target = null; }

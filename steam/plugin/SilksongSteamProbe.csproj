@@ -2,10 +2,15 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
+    <DefineConstants>$(DefineConstants);SILKSCREEN_STEAM</DefineConstants>
+    <SilksongGameLibsVersion Condition="'$(SilksongGameLibsVersion)' == ''">1.2.0-silksong1.1.33339</SilksongGameLibsVersion>
     <AssemblyName>SilksongSteamProbe</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../tools/silksong-patches/src/dualscreen/DsMapView.cs" Link="Upstream/DsMapView.cs" />
+    <Compile Include="../../tools/silksong-patches/src/dualscreen/DsGameData.cs" Link="Upstream/DsGameData.cs" />
+    <PackageReference Include="Silksong.GameLibs" Version="$(SilksongGameLibsVersion)" PrivateAssets="all" IncludeAssets="compile;build" />
     <PackageReference Include="BepInEx.Core" Version="5.4.21" />
     <PackageReference Include="UnityEngine.Modules" Version="6000.0.61" IncludeAssets="compile" />
   </ItemGroup>
