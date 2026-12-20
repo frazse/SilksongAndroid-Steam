@@ -1,205 +1,36 @@
 # SilksongAndroid-Steam
 
-**Experimental ArmadaOS / Steam companion fork.** The current stage is a display and touch transport probe for the original Windows Steam game through Proton. The probe has been tested on an AYN Thor Max running ArmadaOS with Proton: rendered frames and touch acknowledgements both worked. Version 0.2.0's live area map was tested successfully on Silksong 1.1.33404. Version 0.3.0's upstream five-tab UI also worked on-device, but introduced frame-time spikes. Version 0.4.0 schedules the companion cameras at a configurable frame rate and moves GPU readback (where supported) and JPEG transport off the synchronous rendering path. Save-modifying actions remain disabled. Performance of 0.4.0 is pending device testing.
+Dual-screen companion for the **original Steam Windows version of Hollow Knight: Silksong**, running through Proton on ArmadaOS. Adapted from [SilksongAndroid](https://github.com/jakobkhansen/SilksongAndroid). This is a companion mod, not an Android port or a replacement game. Your installed Steam copy continues to handle saves, achievements and Steam Cloud.
 
-- [Steam probe installation, testing and roadmap](steam/README.md)
-- [Builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)
+## Download and installation
 
-The Android project and its documentation remain below.
+**Current tested build: v0.4.0** — [successful build and downloadable artifacts](https://github.com/frazse/SilksongAndroid-Steam/actions/runs/50659973102) · [all builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)
 
----
+Download both **Silksong-Steam-linux-aarch64** and **Silksong-Steam-plugin** from the build. GitHub Actions downloads require a GitHub login and may expire; if necessary, run the workflow again.
 
-# Silksong Android
+- [Complete installation and update guide](steam/README.md#installation)
+- [Performance settings](steam/README.md#performance-options)
+- [Troubleshooting and removal](steam/README.md#troubleshooting)
 
-**Hollow Knight: Silksong** Android port with dual-screen capabilites, optional
-Steam integration for game files and cloud saves, and the same for the GOG version.
+## Tested configuration
 
-<p align="center">
-  <img src="docs/icon.png" alt="Silksong Android app icon" width="180" />
-  <br />
-  <em>Thanks to Kaz Kirigiri for artwork and design sketches!</em>
-</p>
+| Component | Tested |
+| --- | --- |
+| Device | AYN Thor Max |
+| OS | ArmadaOS Game Mode, bottom screen enabled |
+| Game | Silksong Steam Windows 1.1.33404 via Proton |
+| Mod loader | Silksong-specific BepInEx, loader 5.4.23.4 |
+| Companion | v0.4.0, native ARM64 Qt panel |
 
-<p align="center">
-  <img width="676" height="751" alt="IMG_1698 (3)" src="https://github.com/user-attachments/assets/54d383c5-69fd-48d2-b201-54bbd94a2e43" />
-</p>
+On this configuration, the live area map and moving player marker work on the bottom display, touch input works, and the original top-screen gameplay/HUD remain visible. In Eco mode with a 60 FPS cap, the tester reported gameplay returning to nearly steady 60 FPS after v0.4.0's optimization. Map dragging is less responsive than gameplay because the companion defaults to a 15 FPS target. This is a tested configuration, not a guarantee of performance on every OS/game version.
 
+## Features and limitations
 
-## Features
+- Five-tab companion shell: Map, Inventory, Crest, Tasks and Journal; read-only preview.
+- Original Steam game, save data and Steam Cloud handling remain in place.
+- Map and HUD capture, touch input, configurable bottom-screen refresh target.
+- Save-modifying actions, equipment/crest changes, item use and marker editing are intentionally disabled; only one pointer is supported.
+- The native bottom-screen integration is specific to ArmadaOS. Other devices/OSes and other Silksong versions have not been verified.
+- No game files, game assets or credentials are distributed. You need your own installed copy of Silksong.
 
-- **Dual screen**: Full implementation of the in-game menu for dual screen devices. Show map, use items, change your crest and more
-- **Steam and GOG integration (optional)**: Sign in to Steam or GOG and the app downloads the game files and syncs your cloud saves for you
-- **High performance**: Compiles to native arm64 via IL2CPP and uses Vulkan shaders
-- **Fully open source and legal**: Supply your own game files manually, or sign in to Steam or GOG and the app downloads them for you
-- **Compilation on device**: Download the APK and supply the game files, porting happens on device (20–30 min on Snapdragon 8 Gen 2)
-- **Mod support (beta)**: BepInEx 5 plugin support (see [Mod support](#mod-support-beta))
-- **QoL settings**: Skip intro, set resolution, auto upload/download cloud saves etc.
-- **Any device**: Any Android device works, single screen as well.
-
-## Setup
-
-1. Download the latest APK from
-   [Releases](https://github.com/jakobkhansen/SilksongAndroid/releases/latest)
-   and install it.
-2. Supply your own game files. Either copy them across from your PC yourself,
-   or let the app fetch them for you by signing in to Steam or GOG.
-3. Press the button. The app fetches everything it needs and builds the game.
-   The build takes 20–30 minutes on a Snapdragon 8 Gen 2.
-4. Play!
-
-Any device should do (tested on the AYN Thor and the Retroid Pocket Flip 2). Open an issue
-if your device doesn't work.
-
-### Supplying the game files yourself
-
-If you'd rather not sign in, download the game's **Linux** depot on a PC with
-[DepotDownloader](https://github.com/SteamRE/DepotDownloader). The Linux files are the
-ones the port is built from; the Windows (1030301) and macOS (1030302) depots will not do,
-and the app rejects them:
-
-```sh
-DepotDownloader -app 1030300 -depot 1030303 -username <your account> -password <your password> -dir silksong
-```
-
-Copy the whole `silksong` folder onto the device, as long as it is on
-the device's own storage. Then press **Supply manually** in the app, choose the folder option and
-pick it.
-
-```
-silksong/                          <-- pick THIS one
-├── Hollow Knight Silksong.x86_64
-├── UnityPlayer.so
-└── Hollow Knight Silksong_Data/
-    ├── Managed/
-    ├── MonoBleedingEdge/
-    ├── Plugins/
-    ├── Resources/
-    ├── StreamingAssets/
-    ├── globalgamemanagers
-    ├── resources.assets
-    └── ...
-```
-
-**The app copies the game files into its own storage** when you start porting, so you need
-about 8 GB of free space for that. Once porting is done the app no longer needs it, so you
-can delete it to get the space back.
-
-If you set the game up with an earlier version of the app that didn't copy (2.2.0 or
-earlier), it will copy the files on the next rebuild. After that you can delete that
-folder too.
-
-If you have GOG's Linux installer (`hollow_knight_silksong_<version>.sh`), you can supply that
-instead: put it on the device, press **Supply manually**, choose **The Linux installer from GOG**
-and pick the `.sh` file. Don't run or unpack the installer yourself; the app does that.
-
-## Updating the game
-
-When Silksong gets an update, port the new version:
-
-1. Open **Settings → Reset and re-port** and tick **Also delete the game files**.
-2. Download the game from Steam or GOG again, or choose a folder or GOG installer with the new
-   Linux files (see above), and press **Start porting**.
-
-Your saves and your Steam and GOG sign-ins are kept. The app's settings and the game's own settings
-are reset.
-
-## Freeing space
-
-Once the game is ported, **Settings → Clear build cache** deletes the porting tools (Unity, the
-C++ compiler and the Android sysroot, about 1.4 GB to download) and the compiled C++ cache. The game
-stays playable. The next port or rebuild downloads the tools again and compiles everything from
-scratch, so it takes longer.
-
-## Mod support (beta)
-
-BepInEx 5 plugins work, with one catch: since the games compiles to C++ code to get
-maximum performance, mods need to be compiled too, so installing or removing a mod means
-rebuilding. You can still enable/disable mods without rebuilding. 
-
-1. Open **Mods** from the launcher and press **Install a mod from a folder**.
-   Pick the folder the mod came in — the whole folder is copied in, so a mod
-   that is a plugin plus its own libraries and config needs no sorting out.
-2. Say yes when it offers to rebuild, or carry on and rebuild later.
-3. Config files appear in `mods/config` after the first launch.
-
-The Mods screen lists everything it found, marks each one **built** or **not built**, and
-says how many patches it applied and every one it could not. The rebuild is incremental,
-so installing a new mod should not take long.
-
-**What does not work**: transpilers, patch targets computed at runtime,
-`Reflection.Emit`, and loading a DLL discovered at runtime. There is no IL left
-by the time the game runs, so nothing can be patched then. The mods screen
-names every patch a plugin could not apply, before the build starts.
-Plugins with definite missing APIs or required dependencies are marked failed
-and left out, rather than breaking compilation for the other mods.
-
-### The configuration menu
-
-Mods that expose settings expect [BepInEx's Configuration
-Manager](https://github.com/BepInEx/BepInEx.ConfigurationManager/releases) to be there to
-draw them. Install it the same way as any other mod.
-
-Open it with L3+R3. That binding lives in `mods/config/BepInEx.cfg` and because it is a
-BepInEx setting like any other, the menu lists it, under Advanced settings.
-
-### Tested mods
-
-Built and played on device. Links go to the page each was downloaded from.
-
-- [BepInEx 5 + Configuration Manager](https://www.nexusmods.com/hollowknightsilksong/mods/26) (only needed for configuration menu)
-- [AutoMap](https://www.nexusmods.com/hollowknightsilksong/mods/31)
-- [SaveScopedConfig](https://www.nexusmods.com/hollowknightsilksong/mods/1123) (required by AutoMap)
-- [Bonfire Teleport](https://www.nexusmods.com/hollowknightsilksong/mods/156) (use the normal in-game map to teleport)
-- [Stakes of Marika – Rebirth Anywhere](https://www.nexusmods.com/hollowknightsilksong/mods/46) (partial, no custom spawnpoint)
-- [Healthbar & Damage Show](https://www.nexusmods.com/hollowknightsilksong/mods/28)
-- [Completionist Map](https://www.nexusmods.com/hollowknightsilksong/mods/675)
-
-If a mod is not working for you, feel free to open an issue, but I cannot guarantee that
-all mods will be supported.
-
-## Cloud Saves
-
-Sign in to Steam or GOG on the launcher's **Sign in** button and you get that account's cloud
-saves: Steam Cloud, or GOG's cloud saves (the ones GOG Galaxy syncs on Windows and macOS).
-Pull before you play, push when you're done, or let the launcher do both automatically (see
-settings). Save conflicts are handled, but back your saves up if you want to be certain nothing
-is lost.
-
-One account at a time: cloud saves sync with one place, so signing in to Steam signs you out of
-GOG and the other way round, including when you sign in to download the game. To switch, sign
-out and sign in to the other.
-
-Signing in to Steam, by QR code or password, goes through
-[JavaSteam](https://github.com/Longi94/JavaSteam), an open-source Steam client library. Signing
-in to GOG happens on GOG's own login page. Your password is never stored: the only thing kept
-is the login token Steam or GOG issues in return, encrypted, and it never leaves the device.
-
-## AI assistance
-
-Much of this project was written with AI assistance. Everything in it is reviewed and
-tested on real hardware before release.
-
-## Legal
-
-This repository and the APK contain **no game content and nothing Unity-made**. Silksong
-is © Team Cherry, and none of its code, art or audio is distributed here. The APK is a
-build system: it downloads Unity's toolchain, takes *your* game files, and compiles a
-playable build on your own device.
-
-The tooling is MIT-licensed; see [LICENSE](LICENSE). Third-party open-source
-components shipped in the APK are listed in [NOTICE.md](NOTICE.md), which also
-records what the APK deliberately does *not* contain.
-
-## Building from source
-
-You don't need Unity or any game files to build the APK:
-
-```bash
-make player     # once: fetch Unity's Android player module (~642 MB)
-make surgery    # once: build bundle-surgery
-make dev        # rebuild, repackage, install
-```
-
-Requires an Android SDK, JDK 17+ and the .NET 8 SDK; on Windows use Git Bash.
-`make docker-apk` does the same in a container. See [COPILOT.md](COPILOT.md)
-for the full development loop.
+Upstream Android documentation: [README.android.md](README.android.md). See [LICENSE](LICENSE) and [Steam launcher attribution](steam/LICENSE-TwiceBaked).
