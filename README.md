@@ -1,3 +1,14 @@
+# SilksongAndroid-Steam
+
+**Experimental ArmadaOS / Steam companion fork.** The current stage is a display and touch transport probe for the original Windows Steam game through Proton. It is not yet a playable dual-screen menu port.
+
+- [Steam probe installation, testing and roadmap](steam/README.md)
+- [Builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)
+
+The Android project and its documentation remain below.
+
+---
+
 # Silksong Android
 
 **Hollow Knight: Silksong** Android port with dual-screen capabilites, optional

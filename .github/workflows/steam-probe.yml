@@ -1,0 +1,51 @@
+name: Steam display probe
+on:
+  workflow_dispatch:
+  push:
+    paths: ['steam/**', '.github/workflows/steam-probe.yml']
+  pull_request:
+    paths: ['steam/**', '.github/workflows/steam-probe.yml']
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build steam/plugin/SilksongSteamProbe.csproj -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silksong-Steam-plugin
+          path: steam/plugin/bin/Release/netstandard2.1/SilksongSteamProbe.dll
+          if-no-files-found: error
+  panel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y cmake g++ qt6-base-dev libx11-dev
+      - run: cmake -S steam -B steam/build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build steam/build --parallel 2
+      - run: ctest --test-dir steam/build --output-on-failure
+      - run: |
+          bash -n steam/scripts/launch.sh
+          mkdir -p stage/bin
+          install -m 755 steam/build/silksong-panel stage/bin/
+          install -m 755 steam/scripts/launch.sh stage/
+          install -m 644 steam/README.md LICENSE steam/LICENSE-TwiceBaked stage/
+          tar -czf Silksong-Steam-linux-${{ matrix.arch }}.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Silksong-Steam-linux-${{ matrix.arch }}
+          path: Silksong-Steam-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error

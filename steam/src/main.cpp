@@ -1,0 +1,121 @@
+#include <QApplication>
+#include <QBuffer>
+#include <QCommandLineParser>
+#include <QElapsedTimer>
+#include <QHostAddress>
+#include <QImageReader>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QTimer>
+#include <QUdpSocket>
+#include <QWidget>
+#include <cstdio>
+#include "bottom_claim.h"
+
+struct Frame {
+    QImage image;
+    int sequence=0, touches=0;
+};
+static Frame decode(const QByteArray &packet, const QByteArray &token) {
+    if (packet.size()>60000 || token.isEmpty()) return {};
+    int newline=packet.indexOf('\n');
+    if (newline<0 || newline>160) return {};
+    auto fields=packet.left(newline).split(' ');
+    if (fields.size()!=4 || fields[0]!="SDS1" || fields[1]!=token) return {};
+    bool seqOk=false, touchOk=false;
+    int seq=fields[2].toInt(&seqOk), touches=fields[3].toInt(&touchOk);
+    if (!seqOk || !touchOk || seq<1 || touches<0) return {};
+    QByteArray bytes=packet.mid(newline+1);
+    QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer,"JPEG");
+    auto size=reader.size();
+    if (!size.isValid() || size.width()>512 || size.height()>512) return {};
+    return {reader.read(),seq,touches};
+}
+class Panel : public QWidget {
+public:
+    Panel(quint16 port, QByteArray token): token_(token) {
+        setWindowTitle("Silksong Steam - Display probe");
+        resize(620,540);
+        if (!sock_.bind(QHostAddress::LocalHost,port,QUdpSocket::DontShareAddress))
+            std::fprintf(stderr,"Could not bind probe port\n");
+        connect(&sock_,&QUdpSocket::readyRead,this,[this] {
+            while (sock_.hasPendingDatagrams()) {
+                auto size=sock_.pendingDatagramSize();
+                if (size<=0 || size>60000) { char ch; sock_.readDatagram(&ch,1); continue; }
+                QByteArray packet(int(size),'\0');
+                QHostAddress sender; quint16 port;
+                if (sock_.readDatagram(packet.data(),packet.size(),&sender,&port)!=size || !sender.isLoopback()) continue;
+                auto frame=decode(packet,token_);
+                if (frame.image.isNull()) continue;
+                if (!age_.isValid()) std::fprintf(stderr,"Received first Unity render frame\n");
+                frame_=frame; sender_=sender; senderPort_=port; age_.restart();
+            }
+            update();
+        });
+        auto *timer=new QTimer(this);
+        connect(timer,&QTimer::timeout,this,[this]{update();});
+        timer->start(300);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this); p.fillRect(rect(),QColor("#111820"));
+        const double scale=qMin(width()/620.0,height()/540.0);
+        p.scale(scale,scale);
+        p.translate((width()/scale-620)/2,(height()/scale-540)/2);
+        auto label=[&p](QRectF r, QString text,int size,QColor c) {
+            QFont f=p.font(); f.setPixelSize(size); p.setFont(f); p.setPen(c);
+            p.drawText(r,Qt::AlignCenter,text);
+        };
+        bool live=age_.isValid() && age_.elapsed()<2000;
+        label({12,15,596,45},"Silksong Steam - transport probe",25,Qt::white);
+        label({12,60,596,35},live?"Unity frame received":"Waiting for Unity plugin",20,live?QColor("#70dbb0"):QColor("#d0b180"));
+        imageRect_=QRectF(110,106,400,350);
+        if (live) p.drawImage(imageRect_,frame_.image);
+        else p.fillRect(imageRect_,QColor("#263440"));
+        label({12,465,596,35},QString("Frame %1    Touches acknowledged: %2").arg(frame_.sequence).arg(frame_.touches),21,Qt::white);
+        label({12,500,596,30},"Tap the colour field to test touch",17,QColor("#b7c0cf"));
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button()!=Qt::LeftButton || !age_.isValid() || age_.elapsed()>=2000) return;
+        const double scale=qMin(width()/620.0,height()/540.0);
+        QPointF point=e->position()/scale-QPointF((width()/scale-620)/2,(height()/scale-540)/2);
+        if (!imageRect_.contains(point)) return;
+        double x=(point.x()-imageRect_.x())/imageRect_.width();
+        double y=(point.y()-imageRect_.y())/imageRect_.height();
+        QByteArray message="TOUCH1 "+token_+" "+QByteArray::number(x,'f',5)+" "+QByteArray::number(y,'f',5);
+        sock_.writeDatagram(message,sender_,senderPort_);
+    }
+private:
+    QUdpSocket sock_; QByteArray token_; QElapsedTimer age_; Frame frame_;
+    QHostAddress sender_; quint16 senderPort_=0; QRectF imageRect_;
+};
+int main(int argc,char **argv) {
+    QApplication app(argc,argv);
+    QCommandLineParser parser; parser.addHelpOption();
+    parser.addOption(QCommandLineOption("port","UDP port","port","19429"));
+    parser.addOption(QCommandLineOption("fullscreen","Use fullscreen"));
+    parser.addOption(QCommandLineOption("claim-bottom","Claim Armada bottom layer"));
+    parser.addOption(QCommandLineOption("self-test","Test frame decoding"));
+    parser.process(app);
+    if (parser.isSet("self-test")) {
+        QImage test(320,280,QImage::Format_RGB32); test.fill(Qt::cyan);
+        QByteArray bytes; QBuffer buffer(&bytes);
+        if (!buffer.open(QIODevice::WriteOnly) || !test.save(&buffer,"JPEG")) return 1;
+        auto good=decode("SDS1 demo 1 2\n"+bytes,"demo");
+        return good.image.size()!=test.size() || good.touches!=2 || !decode("SDS1 wrong 1 2\n"+bytes,"demo").image.isNull();
+    }
+    bool ok=false; int port=parser.value("port").toInt(&ok);
+    auto token=qgetenv("SILKSCREEN_TOKEN");
+    if (!ok || port<1024 || port>65535 || token.isEmpty()) return 2;
+    Panel panel(quint16(port),token);
+    if (parser.isSet("fullscreen")) panel.showFullScreen(); else panel.show();
+    if (parser.isSet("claim-bottom") && QGuiApplication::platformName()=="xcb") {
+        auto *timer=new QTimer(&panel);
+        QObject::connect(timer,&QTimer::timeout,&panel,[&panel,claimed=false]() mutable {
+            if (claimBottomWindow(panel.winId()) && !claimed) { std::fprintf(stderr,"Claimed bottom screen\n"); claimed=true; }
+        });
+        timer->start(1000);
+    }
+    return app.exec();
+}
