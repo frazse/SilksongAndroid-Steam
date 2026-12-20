@@ -209,7 +209,11 @@ public class DsMapScreen : IDsScreen, IDsActionBar, IDsHeaderTitle, IDsTabStrip
         // enabled deliberately: "zones active, display off" is the state the
         // game itself sits in between maps, so there is nothing to restore and
         // nothing that can be caught half-restored.
+#if SILKSCREEN_STEAM
+        if (_view != null) _view.SuspendSteam();
+#else
         if (_view != null) _view.SetVisible(false);
+#endif
     }
 
     // ── per frame ───────────────────────────────────────────────────────────

@@ -9,6 +9,8 @@
 #include <QTimer>
 #include <QUdpSocket>
 #include <QWidget>
+#include <QVector>
+#include <algorithm>
 #include <cstdio>
 #include "bottom_claim.h"
 
@@ -18,13 +20,13 @@ struct Frame {
     QByteArray state="probe";
 };
 static Frame decode(const QByteArray &packet, const QByteArray &token) {
-    if (packet.size()>60000 || token.isEmpty()) return {};
+    if (packet.size()>513000 || token.isEmpty()) return {};
     int newline=packet.indexOf('\n');
     if (newline<0 || newline>160) return {};
     auto fields=packet.left(newline).split(' ');
     if ((fields.size()!=4 && fields.size()!=5) || fields[0]!="SDS1" || fields[1]!=token) return {};
     QByteArray state=fields.size()==5?fields[4]:QByteArray("probe");
-    if (state!="probe" && state!="map" && state!="menu" && state!="nomap" && state!="waiting" && state!="error") return {};
+    if (state!="probe" && state!="map" && state!="menu" && state!="nomap" && state!="waiting" && state!="error" && state!="shell") return {};
     bool seqOk=false, touchOk=false;
     int seq=fields[2].toInt(&seqOk), touches=fields[3].toInt(&touchOk);
     if (!seqOk || !touchOk || seq<1 || touches<0) return {};
@@ -32,9 +34,40 @@ static Frame decode(const QByteArray &packet, const QByteArray &token) {
     QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer,"JPEG");
     auto size=reader.size();
-    if (!size.isValid() || size.width()>768 || size.height()>768) return {};
+    if (!size.isValid() || size.width()>1280 || size.height()>1280) return {};
     return {reader.read(),seq,touches,state};
 }
+// At most one bounded in-flight frame. Late or incomplete frames are discarded.
+class Fragments {
+public:
+    QByteArray take(const QByteArray &packet, const QByteArray &token, quint16 senderPort) {
+        if (!packet.startsWith("SDS2 ")) return packet;
+        int newline=packet.indexOf('\n');
+        if (newline<0 || newline>160) return {};
+        auto fields=packet.left(newline).split(' ');
+        if (fields.size()!=7 || fields[1]!=token || fields[4]!="shell") return {};
+        bool a=false,b=false,c=false,d=false;
+        int seq=fields[2].toInt(&a), touches=fields[3].toInt(&b),
+            part=fields[5].toInt(&c), count=fields[6].toInt(&d);
+        QByteArray payload=packet.mid(newline+1);
+        if (!a||!b||!c||!d||seq<1||touches<0||part<0||count<1||count>32||
+            part>=count||payload.isEmpty()||payload.size()>16000) return {};
+        if (senderPort!=port_ || !age_.isValid() || age_.elapsed()>2000 || seq>seq_) {
+            seq_=seq; port_=senderPort; parts_=QVector<QByteArray>(count); received_=0; age_.restart();
+        }
+        if (seq!=seq_ || count!=parts_.size() || age_.elapsed()>1200) return {};
+        if (parts_[part].isEmpty()) { parts_[part]=payload; ++received_; }
+        if (received_!=count) return {};
+        QByteArray frame="SDS1 "+token+" "+QByteArray::number(seq)+" "+QByteArray::number(touches)+" shell\n";
+        for (auto &piece:parts_) frame+=piece;
+        // A duplicate cannot re-complete this frame.
+        received_=count+1;
+        return frame;
+    }
+private:
+    QVector<QByteArray> parts_; int seq_=0, received_=0;
+    quint16 port_=0; QElapsedTimer age_;
+};
 class Panel : public QWidget {
 public:
     Panel(quint16 port, QByteArray token): token_(token) {
@@ -49,7 +82,7 @@ public:
                 QByteArray packet(int(size),'\0');
                 QHostAddress sender; quint16 port;
                 if (sock_.readDatagram(packet.data(),packet.size(),&sender,&port)!=size || !sender.isLoopback()) continue;
-                auto frame=decode(packet,token_);
+                auto frame=decode(fragments_.take(packet,token_,port),token_);
                 if (frame.image.isNull()) continue;
                 if (!age_.isValid()) std::fprintf(stderr,"Received first Unity render frame\n");
                 frame_=frame; sender_=sender; senderPort_=port; age_.restart();
@@ -71,6 +104,12 @@ protected:
             p.drawText(r,Qt::AlignCenter,text);
         };
         bool live=age_.isValid() && age_.elapsed()<2000;
+        if (live && frame_.state=="shell") {
+            p.fillRect(QRectF(0,0,620,540),Qt::black);
+            imageRect_=QRectF(0,0,620,540);
+            p.drawImage(imageRect_,frame_.image);
+            return;
+        }
         if (live && frame_.state=="map") {
             label({12,5,596,35},"Area map",22,Qt::white);
             QSizeF size=frame_.image.size();
@@ -98,7 +137,12 @@ protected:
         label({12,500,596,30},"Tap the colour field to test touch",17,QColor("#b7c0cf"));
     }
     void mousePressEvent(QMouseEvent *e) override {
-        if (e->button()!=Qt::LeftButton || !age_.isValid() || age_.elapsed()>=2000 || (frame_.state!="probe" && frame_.state!="error")) return;
+        if (e->button()!=Qt::LeftButton || !age_.isValid() || age_.elapsed()>=2000) return;
+        if (frame_.state=="shell") {
+            dragging_=sendPoint(0,e->position(),false);
+            return;
+        }
+        if (frame_.state!="probe" && frame_.state!="error") return;
         const double scale=qMin(width()/620.0,height()/540.0);
         QPointF point=e->position()/scale-QPointF((width()/scale-620)/2,(height()/scale-540)/2);
         if (!imageRect_.contains(point)) return;
@@ -107,7 +151,29 @@ protected:
         QByteArray message="TOUCH1 "+token_+" "+QByteArray::number(x,'f',5)+" "+QByteArray::number(y,'f',5);
         sock_.writeDatagram(message,sender_,senderPort_);
     }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (dragging_) sendPoint(1,e->position(),true);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (dragging_ && e->button()==Qt::LeftButton) { sendPoint(2,e->position(),true); dragging_=false; }
+    }
+    void focusOutEvent(QFocusEvent *e) override {
+        if (dragging_) { sendPoint(3,QPointF(),true); dragging_=false; }
+        QWidget::focusOutEvent(e);
+    }
 private:
+    bool sendPoint(int phase,QPointF raw,bool clamp) {
+        if (frame_.state!="shell" || !age_.isValid() || age_.elapsed()>=2000 || imageRect_.isEmpty()) return false;
+        const double scale=qMin(width()/620.0,height()/540.0);
+        QPointF point=raw/scale-QPointF((width()/scale-620)/2,(height()/scale-540)/2);
+        if (!clamp && !imageRect_.contains(point)) return false;
+        double x=std::clamp((point.x()-imageRect_.x())/imageRect_.width(),0.0,1.0);
+        double y=std::clamp((point.y()-imageRect_.y())/imageRect_.height(),0.0,1.0);
+        QByteArray msg="POINT1 "+token_+" "+QByteArray::number(phase)+" "+QByteArray::number(x,'f',5)+" "+QByteArray::number(y,'f',5);
+        return sock_.writeDatagram(msg,sender_,senderPort_)>=0;
+    }
+    bool dragging_=false;
+    Fragments fragments_;
     QUdpSocket sock_; QByteArray token_; QElapsedTimer age_; Frame frame_;
     QHostAddress sender_; quint16 senderPort_=0; QRectF imageRect_;
 };
@@ -125,7 +191,12 @@ int main(int argc,char **argv) {
         if (!buffer.open(QIODevice::WriteOnly) || !test.save(&buffer,"JPEG")) return 1;
         auto good=decode("SDS1 demo 1 2\n"+bytes,"demo");
         auto mapped=decode("SDS1 demo 2 0 map\n"+bytes,"demo");
-        return good.image.size()!=test.size() || good.touches!=2 || mapped.state!="map" || mapped.image.isNull() || !decode("SDS1 wrong 1 2\n"+bytes,"demo").image.isNull();
+        Fragments fs;
+        auto half=bytes.size()/2;
+        auto incomplete=fs.take("SDS2 demo 3 0 shell 0 2\n"+bytes.left(half),"demo",10000);
+        auto assembled=decode(fs.take("SDS2 demo 3 0 shell 1 2\n"+bytes.mid(half),"demo",10000),"demo");
+        return !incomplete.isEmpty() || assembled.state!="shell" || assembled.image.size()!=test.size() ||
+            good.image.size()!=test.size() || good.touches!=2 || mapped.state!="map" || mapped.image.isNull() || !decode("SDS1 wrong 1 2\n"+bytes,"demo").image.isNull();
     }
     bool ok=false; int port=parser.value("port").toInt(&ok);
     auto token=qgetenv("SILKSCREEN_TOKEN");

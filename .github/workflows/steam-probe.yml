@@ -2,9 +2,9 @@ name: Steam display probe
 on:
   workflow_dispatch:
   push:
-    paths: ['steam/**', 'tools/silksong-patches/src/dualscreen/DsMapView.cs', 'tools/silksong-patches/src/dualscreen/DsGameData.cs', '.github/workflows/steam-probe.yml']
+    paths: ['steam/**', 'tools/silksong-patches/src/dualscreen/**', '.github/workflows/steam-probe.yml']
   pull_request:
-    paths: ['steam/**', 'tools/silksong-patches/src/dualscreen/DsMapView.cs', 'tools/silksong-patches/src/dualscreen/DsGameData.cs', '.github/workflows/steam-probe.yml']
+    paths: ['steam/**', 'tools/silksong-patches/src/dualscreen/**', '.github/workflows/steam-probe.yml']
 permissions:
   contents: read
 jobs:

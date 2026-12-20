@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace SilksongSteam
 {
-    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam map companion", "0.2.0")]
+    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam dual-screen companion", "0.3.0")]
     public sealed class Probe : BaseUnityPlugin
     {
         private UdpClient udp;
@@ -22,6 +22,10 @@ namespace SilksongSteam
         private float touchX = .4f, touchY = .6f;
         private bool failed;
         private MapAdapter map;
+        private ShellAdapter shell;
+        private RenderTexture shellSmall;
+        private Texture2D shellImage;
+        private bool shellStarted, shellFailed;
         private bool mapDisabled;
         private bool mapStarted;
         private string mapState = "probe";
@@ -71,14 +75,47 @@ namespace SilksongSteam
                     byte[] data = udp.Receive(ref from);
                     if (!from.Equals(panel) || data.Length > 256) continue;
                     string[] parts = Encoding.ASCII.GetString(data).Split(' ');
+                    if (parts.Length == 5 && parts[0] == "POINT1" && parts[1] == token)
+                    {
+                        if (int.TryParse(parts[2], out int phase) && phase >= 0 && phase <= 3 &&
+                            float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float px) &&
+                            float.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float py) &&
+                            px >= 0 && px <= 1 && py >= 0 && py <= 1 && shell != null)
+                            DsTouch.Push(phase,px,py);
+                        continue;
+                    }
                     if (parts.Length != 4 || parts[0] != "TOUCH1" || parts[1] != token) continue;
                     if (!float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
                         || !float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
                         || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) continue;
                     touchX = x; touchY = y; ++touches;
                 }
+                RenderTexture shellTexture = null;
+                if (Environment.GetEnvironmentVariable("SILKSCREEN_MAP") != "0" &&
+                    Environment.GetEnvironmentVariable("SILKSCREEN_UI") != "0" && !shellFailed)
+                {
+                    try
+                    {
+                        if (!shellStarted && Time.unscaledTime >= nextFrame)
+                        {
+                            shellStarted = true;
+                            shell = new ShellAdapter(transform);
+                            shellSmall = new RenderTexture(930,810,0,RenderTextureFormat.ARGB32);
+                            shellSmall.Create();
+                            shellImage = new Texture2D(930,810,TextureFormat.RGB24,false);
+                            Logger.LogInfo("Upstream dual-screen shell initialized.");
+                        }
+                        if (shell != null) shellTexture = shell.Tick();
+                    }
+                    catch (Exception ex)
+                    {
+                        shellFailed = true;
+                        Logger.LogWarning("Shell preview disabled; falling back to area map: " + ex);
+                        ReleaseShell();
+                    }
+                }
                 RenderTexture mapTexture = null;
-                if (Environment.GetEnvironmentVariable("SILKSCREEN_MAP") != "0" && !mapDisabled)
+                if (shellTexture == null && Environment.GetEnvironmentVariable("SILKSCREEN_MAP") != "0" && !mapDisabled)
                 {
                     try
                     {
@@ -111,7 +148,14 @@ namespace SilksongSteam
                 var previous = RenderTexture.active;
                 try
                 {
-                    if (mapTexture != null)
+                    if (shellTexture != null)
+                    {
+                        Graphics.Blit(shellTexture,shellSmall);
+                        RenderTexture.active = shellSmall;
+                        shellImage.ReadPixels(new Rect(0,0,930,810),0,0,false);
+                        shellImage.Apply(false);
+                    }
+                    else if (mapTexture != null)
                     {
                         RenderTexture.active = mapTexture;
                         mapImage.ReadPixels(new Rect(0, 0, 620, 540), 0, 0, false);
@@ -126,6 +170,11 @@ namespace SilksongSteam
                     }
                 }
                 finally { RenderTexture.active = previous; }
+                if (shellTexture != null)
+                {
+                    SendShellFrame();
+                    return;
+                }
                 byte[] header = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} {touches} {mapState}\n");
                 Texture2D output = mapTexture != null ? mapImage : image;
                 byte[] jpg = ImageConversion.EncodeToJPG(output, 70);
@@ -150,6 +199,32 @@ namespace SilksongSteam
             Release();
         }
 
+        private void SendShellFrame()
+        {
+            byte[] jpg = ImageConversion.EncodeToJPG(shellImage,75);
+            const int chunkSize = 16000, maximum = chunkSize * 32;
+            if (jpg.Length > maximum) jpg = ImageConversion.EncodeToJPG(shellImage,45);
+            if (jpg.Length > maximum) return;
+            int seq=++sequence, count=(jpg.Length+chunkSize-1)/chunkSize;
+            for (int i=0; i<count; i++)
+            {
+                int len=Math.Min(chunkSize,jpg.Length-i*chunkSize);
+                byte[] header=Encoding.ASCII.GetBytes($"SDS2 {token} {seq} {touches} shell {i} {count}\n");
+                byte[] packet=new byte[header.Length+len];
+                Buffer.BlockCopy(header,0,packet,0,header.Length);
+                Buffer.BlockCopy(jpg,i*chunkSize,packet,header.Length,len);
+                udp.Send(packet,packet.Length,panel);
+            }
+        }
+
+        private void ReleaseShell()
+        {
+            try { shell?.Dispose(); } catch (Exception ex) { Logger.LogWarning("Shell cleanup: " + ex); }
+            shell=null;
+            if (shellSmall != null) { shellSmall.Release(); Destroy(shellSmall); shellSmall=null; }
+            if (shellImage != null) { Destroy(shellImage); shellImage=null; }
+        }
+
         private void ReleaseMap()
         {
             try { map?.Dispose(); } catch (Exception ex) { Logger.LogWarning("Map cleanup: " + ex); }
@@ -159,6 +234,7 @@ namespace SilksongSteam
 
         private void Release()
         {
+            ReleaseShell();
             ReleaseMap();
             udp?.Close(); udp = null;
             if (cameraProbe != null) { cameraProbe.targetTexture = null; Destroy(cameraProbe.gameObject); cameraProbe = null; }

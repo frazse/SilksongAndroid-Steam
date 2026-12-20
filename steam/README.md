@@ -2,7 +2,7 @@
 
 **Device verification:** the 0.1.0 probe was tested successfully on the AYN Thor Max in ArmadaOS Game Mode through Proton: the panel appeared, the colour field updated, and taps increased the acknowledgement count. The Unity version reported by BepInEx was 6000.0.61.7643309.
 
-Stage 0.2.0 adds an experimental live area-map preview using upstream DsMapView and DsGameData. It is not the complete dual-screen menus. The build references the published Sea of Sorrow 1.1.33339 modding reference target, with 1.1.33404 as the intended device test version; an exact 1.1.33404 reference package was not verified. It runs the existing Steam game through Proton with BepInEx and a native Qt 6 panel on ArmadaOS. It does not contain game assets, modify saves, move the HUD, or send any gameplay inputs.
+Stage 0.3.0 adds an experimental port of the upstream five-tab interface, including its native map and health/silk HUD. Version 0.2.0 added an experimental live area-map preview using upstream DsMapView and DsGameData. It is not the complete dual-screen menus. The build references the published Sea of Sorrow 1.1.33339 modding reference target, with 1.1.33404 as the intended device test version; an exact 1.1.33404 reference package was not verified. The v0.2.0 area map was tested successfully on 1.1.33404, with the original top-screen map working and no obvious performance loss. The full v0.3.0 shell is not yet device tested. It runs the existing Steam game through Proton with BepInEx and a native Qt 6 panel on ArmadaOS. It does not contain game assets, modify saves, move the HUD, or send any gameplay inputs.
 
 ## Prerequisites
 
@@ -26,11 +26,13 @@ Stage 0.2.0 adds an experimental live area-map preview using upstream DsMapView 
        WINEDLLOVERRIDES="winhttp=n,b" /var/home/armada/Games/Silksong-Steam/launch.sh /usr/libexec/armada/armada-game-launch %command%
 
    If you already have a DLL override, merge this setting rather than discarding it. Keep your existing Proton version.
-4. Launch Silksong through Steam and load a save in an area for which you own a map. The bottom panel should show the area's live map. An unmapped area or menu displays a status message instead. Check that the normal top-screen map still works. Pan/zoom, HUD relocation and marker editing are not enabled in this preview.
+4. Launch Silksong through Steam and load a save in an area for which you own a map. The upstream shell should show its health/silk header and five icon tabs. Test Map, Inventory, Crest, Tasks and Journal. Drag the map and try its zoom slider. Only one pointer is currently bridged: pinch zoom is not implemented. Check the original top display and gameplay controls. The original HUD stays visible; item use, crest changing, equipment, unlocks and marker editing are disabled in this preview.
+
+   If the shell does not work, prepend `SILKSCREEN_UI=0` to the launch options to select the proven v0.2 area-map mode.
 
    For the original transport test, prepend `SILKSCREEN_MAP=0` to the launch options. If the map adapter throws, the plugin falls back to the tested colour probe. The game itself remains responsible for map ownership and save data. No playable game assets ship in the mod.
 
-The initial map renders a 620x540 texture using the upstream map cameras, then transfers completed frames at 5 FPS with bounded JPEG quality. The colour probe renders a synthetic 320x280 camera image at 5 FPS. Synchronous readback is for the preview, not production. It sends small JPEG datagrams on localhost with a per-launch token; touch messages only change the probe's colour. The area-map renderer temporarily activates the game's existing map display objects without editing map unlocks or markers. This is intentionally not the final high-frame-rate renderer.
+The new shell renders at 1240x1080 and packages a 930x810 JPEG image in bounded loopback datagrams at 5 FPS. Its renderer uses an offscreen camera; touch is sent only to its own hit-testing. The initial map renders a 620x540 texture using the upstream map cameras, then transfers completed frames at 5 FPS with bounded JPEG quality. The colour probe renders a synthetic 320x280 camera image at 5 FPS. Synchronous readback is for the preview, not production. It sends small JPEG datagrams on localhost with a per-launch token; touch messages only change the probe's colour. The area-map renderer temporarily activates the game's existing map display objects without editing map unlocks or markers. This is intentionally not the final high-frame-rate renderer.
 
 ## Troubleshooting
 

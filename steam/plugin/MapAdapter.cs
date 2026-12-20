@@ -1,18 +1,21 @@
 using System;
 using UnityEngine;
 
-// Narrow compatibility shims for the two upstream components. Do not load
-// Android settings, activity, UI shell, or inventory and marker mutation code.
+// Narrow compatibility shims for the upstream components. Do not load
+// Android settings or activity. Keep the primary HUD visible for this preview.
 public static class DsConfig
 {
     public static bool Bool(string key, bool fallback) =>
-        key == "map_diag" ? Environment.GetEnvironmentVariable("SILKSCREEN_MAP_DIAG") == "1" : fallback;
+        key == "hud_show_top" ? true : key == "map_diag" ? Environment.GetEnvironmentVariable("SILKSCREEN_MAP_DIAG") == "1" : fallback;
     public static int Int(string key, int fallback) => fallback;
     public static string Str(string key, string fallback) => fallback;
 }
-public static class DsTheme
+namespace SilksongPatches
 {
-    public static Color Ground => Color.black;
+    public static class Settings
+    {
+        public static bool GetBool(string key, bool fallback) => key == "dualscreen_show_top_hud" ? true : fallback;
+    }
 }
 
 namespace SilksongSteam

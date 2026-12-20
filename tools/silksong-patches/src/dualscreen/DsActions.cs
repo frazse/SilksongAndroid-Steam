@@ -202,7 +202,16 @@ public class DsActionBar
         if (_host == null) return;
 
         _wanted.Clear();
+#if SILKSCREEN_STEAM
+        // Preview: allow only explicit non-persistent navigation actions.
+        if (actions != null)
+            foreach (var action in actions)
+                if (action.Label == "AREA MAP" || action.Label == "FULL MAP" || action.Label == "RESET" ||
+                    action.Label == "SHOW COMPLETED" || action.Label == "HIDE COMPLETED")
+                    _wanted.Add(action);
+#else
         if (actions != null) _wanted.AddRange(actions);
+#endif
 
         while (_rows.Count < _wanted.Count) _rows.Add(NewRow(_rows.Count));
 
