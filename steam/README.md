@@ -1,6 +1,6 @@
 # Silksong Steam companion – ArmadaOS
 
-**Current tested build: v0.4.0.** The mod uses the existing Steam Windows version of Silksong under Proton, BepInEx and a native Qt 6 panel on the bottom screen. The game itself remains responsible for saves, Steam Cloud and achievements.
+**Device-tested baseline: v0.4.0.** v0.4.1 removes the legacy colour/touch diagnostics and uses neutral status messages instead. Device verification of this cleanup is pending. The mod uses the existing Steam Windows version of Silksong under Proton, BepInEx and a native Qt 6 panel on the bottom screen. The game itself remains responsible for saves, Steam Cloud and achievements.
 
 ## Compatibility
 
@@ -89,9 +89,9 @@ Prepend optional environment variables to your existing Steam launch options:
 | `SILKSCREEN_ASYNC=0` | Force synchronous GPU readback with 5 FPS compatibility cap |
 | `SILKSCREEN_FLIP=1` | Flip captured rows if the companion image appears upside down |
 | `SILKSCREEN_UI=0` | Fallback to the earlier live area-map mode (5 FPS) |
-| `SILKSCREEN_MAP=0` | Synthetic color/touch transport test, not the normal companion |
+| `SILKSCREEN_MAP=0` | Disable companion rendering; show a neutral status |
 
-If async readback fails, the plugin automatically falls back to 5 FPS. JPEG encoding and transmission for the full shell still run off-thread. The older map-only and synthetic fallback modes use synchronous readback.
+If async readback fails, the plugin automatically falls back to 5 FPS. JPEG encoding and transmission for the full shell still run off-thread. The older map-only mode uses synchronous readback. The colour/touch diagnostic mode was removed in v0.4.1.
 
 For comparing performance, measure the same scene with and without the mod, keeping refresh cap, power profile and game settings identical. [SDC Benchmark ARM64](https://github.com/frazse/SDC-Benchmark-arm64) is an optional Gamescope benchmarking plugin verified on the Thor.
 
@@ -99,8 +99,8 @@ For comparing performance, measure the same scene with and without the mod, keep
 
 - If the bottom panel does not appear, ensure the second screen is enabled and `armada-run-bottom` is available. The launcher uses XWayland (`xcb`) to claim the bottom Gamescope layer.
 - Panel log: `~/.local/state/silksong-steam/panel.log`.
-- Game plugin log: `$GAME/BepInEx/LogOutput.log`. Look for “Silksong Steam probe ready”, “Upstream dual-screen shell initialized”, and “Shell transport” messages, including frame counts and async mode. If no BepInEx log appears, check the loader, DLL override and game directory.
-- If the panel remains blank or waiting, try `SILKSCREEN_UI=0` for map-only compatibility, or `SILKSCREEN_MAP=0` to test transport.
+- Game plugin log: `$GAME/BepInEx/LogOutput.log`. Look for “Silksong Steam companion ready” (v0.4.1), “Silksong Steam probe ready” (v0.4.0), “Upstream dual-screen shell initialized”, and “Shell transport” messages, including frame counts and async mode. If no BepInEx log appears, check the loader, DLL override and game directory.
+- If the panel remains blank or waiting, try `SILKSCREEN_UI=0` for map-only compatibility,; there is no animated diagnostic fallback.
 - If the game works but the companion does not, include the two logs, game version, device/OS and Proton version when reporting a problem.
 
 ### Disable / uninstall

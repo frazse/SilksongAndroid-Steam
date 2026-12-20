@@ -12,18 +12,14 @@ using UnityEngine;
 
 namespace SilksongSteam
 {
-    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam dual-screen companion", "0.4.0")]
+    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam dual-screen companion", "0.4.1")]
     public sealed class Probe : BaseUnityPlugin
     {
         private UdpClient udp;
         private IPEndPoint panel;
         private string token;
-        private Camera cameraProbe;
-        private RenderTexture target;
-        private Texture2D image;
         private float nextFrame;
-        private int sequence, touches;
-        private float touchX = .4f, touchY = .6f;
+        private int sequence;
         private bool failed;
         private MapAdapter map;
         private ShellAdapter shell;
@@ -38,7 +34,7 @@ namespace SilksongSteam
         private bool shellStarted, shellFailed;
         private bool mapDisabled;
         private bool mapStarted;
-        private string mapState = "probe";
+        private string mapState = "waiting";
         private Texture2D mapImage;
 
         private void Awake()
@@ -47,7 +43,7 @@ namespace SilksongSteam
             if (string.IsNullOrEmpty(token) || !int.TryParse(Environment.GetEnvironmentVariable("SILKSCREEN_PORT"), out int port)
                 || port < 1024 || port > 65535)
             {
-                Logger.LogInfo("No Steam companion launch environment; probe inactive.");
+                Logger.LogInfo("No Steam companion launch environment; companion inactive.");
                 enabled = false;
                 return;
             }
@@ -55,18 +51,6 @@ namespace SilksongSteam
             {
                 udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
                 panel = new IPEndPoint(IPAddress.Loopback, port);
-                target = new RenderTexture(320, 280, 0, RenderTextureFormat.ARGB32);
-                target.Create();
-                image = new Texture2D(320, 280, TextureFormat.RGB24, false);
-                var go = new GameObject("SilksongSteamProbeCamera");
-                DontDestroyOnLoad(go);
-                cameraProbe = go.AddComponent<Camera>();
-                cameraProbe.enabled = false;
-                cameraProbe.cullingMask = 0;
-                cameraProbe.clearFlags = CameraClearFlags.SolidColor;
-                cameraProbe.targetTexture = target;
-                cameraProbe.allowHDR = false;
-                cameraProbe.allowMSAA = false;
                 asyncAvailable = SystemInfo.supportsAsyncGPUReadback && Environment.GetEnvironmentVariable("SILKSCREEN_ASYNC") != "0";
                 if (int.TryParse(Environment.GetEnvironmentVariable("SILKSCREEN_FPS"), out int fps))
                     targetFps=Mathf.Clamp(fps,5,30);
@@ -75,7 +59,7 @@ namespace SilksongSteam
                 nextFrame = Time.unscaledTime + 1.5f;
                 nextReport=Time.unscaledTime+10f;
                 Logger.LogInfo($"Shell transport: async={asyncAvailable}, target {targetFps} FPS (fallback 5 FPS).");
-                Logger.LogInfo($"Silksong Steam probe ready: Unity {Application.unityVersion}, displays {Display.displays.Length}, UDP {port}");
+                Logger.LogInfo($"Silksong Steam companion ready: Unity {Application.unityVersion}, displays {Display.displays.Length}, UDP {port}");
             }
             catch (Exception ex) { Fail(ex); }
         }
@@ -85,7 +69,7 @@ namespace SilksongSteam
             if (failed || udp == null) return;
             try
             {
-                // Touch is a diagnostic only: no synthetic input or gameplay actions.
+                // Only companion UI gestures are accepted; no gameplay input.
                 for (int i = 0; i < 16 && udp.Available > 0; ++i)
                 {
                     IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
@@ -101,11 +85,7 @@ namespace SilksongSteam
                             DsTouch.Push(phase,px,py);
                         continue;
                     }
-                    if (parts.Length != 4 || parts[0] != "TOUCH1" || parts[1] != token) continue;
-                    if (!float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
-                        || !float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
-                        || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) continue;
-                    touchX = x; touchY = y; ++touches;
+
                 }
                 bool captureDue = Time.unscaledTime >= nextFrame && Volatile.Read(ref frameBusy)==0;
                 RenderTexture shellTexture = null;
@@ -169,35 +149,31 @@ namespace SilksongSteam
                     {
                         mapDisabled = true;
                         mapState = "error";
-                        Logger.LogWarning("Map adapter disabled; keeping render probe: " + ex);
+                        Logger.LogWarning("Map adapter disabled: " + ex);
                         ReleaseMap();
                     }
                 }
                 if (Time.unscaledTime < nextFrame) return;
                 nextFrame = Time.unscaledTime + .2f;
-                // Synthetic fallback when no owned area map is available. The live map stays on loopback.
-                cameraProbe.backgroundColor = new Color(.15f + touchX * .65f, .15f + touchY * .65f,
-                    .4f + .3f * Mathf.Sin(Time.unscaledTime));
+                if (mapTexture == null)
+                {
+                    if (Environment.GetEnvironmentVariable("SILKSCREEN_MAP") == "0")
+                        mapState = "disabled";
+                    // Send status only: no test image, camera or diagnostic touch.
+                    byte[] status = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} 0 {mapState}\n");
+                    udp.Send(status, status.Length, panel);
+                    return;
+                }
                 var previous = RenderTexture.active;
                 try
                 {
-                    if (mapTexture != null)
-                    {
-                        RenderTexture.active = mapTexture;
-                        mapImage.ReadPixels(new Rect(0, 0, 620, 540), 0, 0, false);
-                        mapImage.Apply(false);
-                    }
-                    else
-                    {
-                        cameraProbe.Render();
-                        RenderTexture.active = target;
-                        image.ReadPixels(new Rect(0, 0, 320, 280), 0, 0, false);
-                        image.Apply(false);
-                    }
+                    RenderTexture.active = mapTexture;
+                    mapImage.ReadPixels(new Rect(0, 0, 620, 540), 0, 0, false);
+                    mapImage.Apply(false);
                 }
                 finally { RenderTexture.active = previous; }
-                byte[] header = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} {touches} {mapState}\n");
-                Texture2D output = mapTexture != null ? mapImage : image;
+                byte[] header = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} 0 map\n");
+                Texture2D output = mapImage;
                 byte[] jpg = ImageConversion.EncodeToJPG(output, 70);
                 if (jpg.Length + header.Length > 60000) jpg = ImageConversion.EncodeToJPG(output, 45);
                 if (jpg.Length + header.Length > 60000) jpg = ImageConversion.EncodeToJPG(output, 25);
@@ -206,7 +182,7 @@ namespace SilksongSteam
                 Buffer.BlockCopy(header, 0, packet, 0, header.Length);
                 Buffer.BlockCopy(jpg, 0, packet, header.Length, jpg.Length);
                 udp.Send(packet, packet.Length, panel);
-                if (sequence == 1) Logger.LogInfo("Sent first rendered probe frame.");
+                if (sequence == 1) Logger.LogInfo("Sent first rendered map frame.");
             }
             catch (SocketException) { /* A missing/restarting panel is non-fatal. */ }
             catch (Exception ex) { Fail(ex); }
@@ -302,7 +278,7 @@ namespace SilksongSteam
             Socket socket=udp.Client;
             var endpoint=panel;
             string launchToken=token;
-            int seq=++sequence, nTouches=touches;
+            int seq=++sequence;
             byte[] pixels=rgba;
             bool flip=flipRows;
             if (!ThreadPool.QueueUserWorkItem(_ =>
@@ -331,7 +307,7 @@ namespace SilksongSteam
                     for (int i=0;i<count;i++)
                     {
                         int len=Math.Min(chunkSize,jpg.Length-i*chunkSize);
-                        byte[] header=Encoding.ASCII.GetBytes($"SDS2 {launchToken} {seq} {nTouches} shell {i} {count}\n");
+                        byte[] header=Encoding.ASCII.GetBytes($"SDS2 {launchToken} {seq} 0 shell {i} {count}\n");
                         byte[] packet=new byte[header.Length+len];
                         Buffer.BlockCopy(header,0,packet,0,header.Length);
                         Buffer.BlockCopy(jpg,i*chunkSize,packet,header.Length,len);
@@ -369,9 +345,6 @@ namespace SilksongSteam
             ReleaseShell();
             ReleaseMap();
             udp?.Close(); udp = null;
-            if (cameraProbe != null) { cameraProbe.targetTexture = null; Destroy(cameraProbe.gameObject); cameraProbe = null; }
-            if (target != null) { target.Release(); Destroy(target); target = null; }
-            if (image != null) { Destroy(image); image = null; }
         }
         private void OnDestroy() { Release(); }
     }

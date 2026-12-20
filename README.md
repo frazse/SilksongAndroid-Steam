@@ -4,7 +4,9 @@ Dual-screen companion for the **original Steam Windows version of Hollow Knight:
 
 ## Download and installation
 
-**Current tested build: v0.4.0** — [successful build and downloadable artifacts](https://github.com/frazse/SilksongAndroid-Steam/actions/runs/50659973102) · [all builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)
+**Tested build: v0.4.0** — [successful build and downloadable artifacts](https://github.com/frazse/SilksongAndroid-Steam/actions/runs/50659973102) · [all builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)
+
+The v0.4.1 cleanup removes the temporary colour/touch diagnostics and shows a neutral waiting state instead. It is pending device verification; use the latest successful build if available.
 
 Download both **Silksong-Steam-linux-aarch64** and **Silksong-Steam-plugin** from the build. GitHub Actions downloads require a GitHub login and may expire; if necessary, run the workflow again.
 

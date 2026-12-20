@@ -17,25 +17,29 @@
 struct Frame {
     QImage image;
     int sequence=0, touches=0;
-    QByteArray state="probe";
+    QByteArray state="waiting";
 };
 static Frame decode(const QByteArray &packet, const QByteArray &token) {
     if (packet.size()>513000 || token.isEmpty()) return {};
     int newline=packet.indexOf('\n');
     if (newline<0 || newline>160) return {};
     auto fields=packet.left(newline).split(' ');
-    if ((fields.size()!=4 && fields.size()!=5) || fields[0]!="SDS1" || fields[1]!=token) return {};
-    QByteArray state=fields.size()==5?fields[4]:QByteArray("probe");
-    if (state!="probe" && state!="map" && state!="menu" && state!="nomap" && state!="waiting" && state!="error" && state!="shell") return {};
+    if (fields.size()!=5 || fields[0]!="SDS1" || fields[1]!=token) return {};
+    QByteArray state=fields[4];
+    if (state!="map" && state!="menu" && state!="nomap" && state!="waiting" && state!="error" && state!="disabled" && state!="shell") return {};
     bool seqOk=false, touchOk=false;
     int seq=fields[2].toInt(&seqOk), touches=fields[3].toInt(&touchOk);
     if (!seqOk || !touchOk || seq<1 || touches<0) return {};
+    // Status-only packets carry no image; never show legacy test images.
+    if (state!="map" && state!="shell") return {QImage(),seq,touches,state};
     QByteArray bytes=packet.mid(newline+1);
     QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer,"JPEG");
     auto size=reader.size();
     if (!size.isValid() || size.width()>1280 || size.height()>1280) return {};
-    return {reader.read(),seq,touches,state};
+    auto decoded=reader.read();
+    if (decoded.isNull()) return {};
+    return {decoded,seq,touches,state};
 }
 // At most one bounded in-flight frame. Late or incomplete frames are discarded.
 class Fragments {
@@ -84,8 +88,10 @@ public:
                 QHostAddress sender; quint16 port;
                 if (sock_.readDatagram(packet.data(),packet.size(),&sender,&port)!=size || !sender.isLoopback()) continue;
                 auto frame=decode(fragments_.take(packet,token_,port),token_);
-                if (frame.image.isNull()) continue;
-                if (!age_.isValid()) std::fprintf(stderr,"Received first Unity render frame\n");
+                if (frame.sequence==0) continue;
+                if (age_.isValid() && senderPort_==port && frame.sequence<=frame_.sequence) continue;
+                if (!age_.isValid()) std::fprintf(stderr,"Received first Unity companion message\n");
+                if (frame.state!="shell") dragging_=false;
                 frame_=frame; sender_=sender; senderPort_=port; age_.restart();
             }
             update();
@@ -120,37 +126,22 @@ protected:
             label({12,514,596,24},"Live map  ·  Preview",15,QColor("#b7c0cf"));
             return;
         }
-        if (live && (frame_.state=="menu" || frame_.state=="nomap" || frame_.state=="waiting")) {
-            imageRect_=QRectF();
-            label({12,15,596,45},"Silksong Steam",27,Qt::white);
-            QString status=frame_.state=="menu"?"Load a save to show the map":
-                frame_.state=="nomap"?"No map unlocked for this area":"Waiting for the area map";
-            label({12,200,596,100},status,24,QColor("#b7c0cf"));
-            label({12,500,596,30},QString("Connected · frame %1").arg(frame_.sequence),16,QColor("#70dbb0"));
-            return;
+        imageRect_=QRectF();
+        p.fillRect(QRectF(0,0,620,540),Qt::black);
+        label({12,15,596,45},"Silksong Steam",27,Qt::white);
+        QString status="Waiting for game";
+        if (live) {
+            if (frame_.state=="menu") status="Load a save to show the map";
+            else if (frame_.state=="nomap") status="No map unlocked for this area";
+            else if (frame_.state=="error") status="Map unavailable - check logs";
+            else if (frame_.state=="disabled") status="Companion disabled";
+            else status="Waiting for the area map";
         }
-        label({12,15,596,45},"Silksong Steam - transport probe",25,Qt::white);
-        label({12,60,596,35},live?(frame_.state=="error"?"Map adapter failed; probe active":"Unity frame received"):"Waiting for Unity plugin",20,live?QColor("#70dbb0"):QColor("#d0b180"));
-        imageRect_=QRectF(110,106,400,350);
-        if (live) p.drawImage(imageRect_,frame_.image);
-        else p.fillRect(imageRect_,QColor("#263440"));
-        label({12,465,596,35},QString("Frame %1    Touches acknowledged: %2").arg(frame_.sequence).arg(frame_.touches),21,Qt::white);
-        label({12,500,596,30},"Tap the colour field to test touch",17,QColor("#b7c0cf"));
+        label({12,200,596,100},status,24,QColor("#b7c0cf"));
     }
     void mousePressEvent(QMouseEvent *e) override {
         if (e->button()!=Qt::LeftButton || !age_.isValid() || age_.elapsed()>=2000) return;
-        if (frame_.state=="shell") {
-            dragging_=sendPoint(0,e->position(),false);
-            return;
-        }
-        if (frame_.state!="probe" && frame_.state!="error") return;
-        const double scale=qMin(width()/620.0,height()/540.0);
-        QPointF point=e->position()/scale-QPointF((width()/scale-620)/2,(height()/scale-540)/2);
-        if (!imageRect_.contains(point)) return;
-        double x=(point.x()-imageRect_.x())/imageRect_.width();
-        double y=(point.y()-imageRect_.y())/imageRect_.height();
-        QByteArray message="TOUCH1 "+token_+" "+QByteArray::number(x,'f',5)+" "+QByteArray::number(y,'f',5);
-        sock_.writeDatagram(message,sender_,senderPort_);
+        if (frame_.state=="shell") dragging_=sendPoint(0,e->position(),false);
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if (dragging_) sendPoint(1,e->position(),true);
@@ -190,14 +181,16 @@ int main(int argc,char **argv) {
         QImage test(320,280,QImage::Format_RGB32); test.fill(Qt::cyan);
         QByteArray bytes; QBuffer buffer(&bytes);
         if (!buffer.open(QIODevice::WriteOnly) || !test.save(&buffer,"JPEG")) return 1;
-        auto good=decode("SDS1 demo 1 2\n"+bytes,"demo");
+        auto legacy=decode("SDS1 demo 1 2\n"+bytes,"demo");
+        auto waiting=decode("SDS1 demo 1 0 waiting\n","demo");
+        auto invalid=decode("SDS1 demo 1 0 shell\n","demo");
         auto mapped=decode("SDS1 demo 2 0 map\n"+bytes,"demo");
         Fragments fs;
         auto half=bytes.size()/2;
         auto incomplete=fs.take("SDS2 demo 3 0 shell 0 2\n"+bytes.left(half),"demo",10000);
         auto assembled=decode(fs.take("SDS2 demo 3 0 shell 1 2\n"+bytes.mid(half),"demo",10000),"demo");
         return !incomplete.isEmpty() || assembled.state!="shell" || assembled.image.size()!=test.size() ||
-            good.image.size()!=test.size() || good.touches!=2 || mapped.state!="map" || mapped.image.isNull() || !decode("SDS1 wrong 1 2\n"+bytes,"demo").image.isNull();
+            legacy.sequence!=0 || waiting.sequence!=1 || !waiting.image.isNull() || waiting.state!="waiting" || invalid.sequence!=0 || mapped.state!="map" || mapped.image.isNull() || decode("SDS1 wrong 1 0 map\n"+bytes,"demo").sequence!=0;
     }
     bool ok=false; int port=parser.value("port").toInt(&ok);
     auto token=qgetenv("SILKSCREEN_TOKEN");
