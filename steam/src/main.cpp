@@ -75,6 +75,7 @@ public:
         resize(620,540);
         if (!sock_.bind(QHostAddress::LocalHost,port,QUdpSocket::DontShareAddress))
             std::fprintf(stderr,"Could not bind probe port\n");
+        sock_.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 2 * 1024 * 1024);
         connect(&sock_,&QUdpSocket::readyRead,this,[this] {
             while (sock_.hasPendingDatagrams()) {
                 auto size=sock_.pendingDatagramSize();

@@ -169,6 +169,9 @@ public class DsMapView
     {
         _visible = on;
         bool render = on && !_contentDark && Time.unscaledTime >= _settleUntil;
+#if SILKSCREEN_STEAM
+        render = render && DsPresentation.RenderingFrame;
+#endif
         if (_rooms != null) _rooms.enabled = render;
         if (_decor != null) _decor.enabled = render;
     }

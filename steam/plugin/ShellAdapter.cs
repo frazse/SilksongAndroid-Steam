@@ -15,6 +15,7 @@ public sealed class DsPresentation : IDisposable
         root != null && root.rect.width > 0 && root.rect.height > 0
             ? root.rect.size : new Vector2(PanelW, PanelH);
     public static Camera UiCamera { get; private set; }
+    public static bool RenderingFrame { get; private set; } = true;
     public static Vector2 FromSurface(Vector2 p) =>
         new Vector2(p.x * LayoutSize.x, (1f - p.y) * LayoutSize.y);
     public static Vector2 ToLayout(Vector2 p) => new Vector2(p.x, LayoutSize.y-p.y);
@@ -78,6 +79,12 @@ public sealed class DsPresentation : IDisposable
         catch { Dispose(); throw; }
     }
 
+    public void SetRendering(bool render)
+    {
+        RenderingFrame = render;
+        if (camera != null) camera.enabled = render;
+    }
+
     public void Sweep(bool force = false)
     {
         if (!force && Time.unscaledTime < nextSweep) return;
@@ -97,7 +104,7 @@ public sealed class DsPresentation : IDisposable
         foreach (var c in stripped) if (c != null) c.cullingMask |= 1 << LAYER;
         stripped.Clear();
         if (Texture != null) { Texture.Release(); UnityEngine.Object.Destroy(Texture); Texture = null; }
-        root = null; UiCamera = null;
+        root = null; UiCamera = null; RenderingFrame = true;
     }
 }
 
@@ -169,8 +176,9 @@ namespace SilksongSteam
             input.Cancel();
             Build(preferred);
         }
-        public RenderTexture Tick()
+        public RenderTexture Tick(bool render)
         {
+            presentation.SetRendering(render);
             presentation.Sweep();
             if (shell.LayoutChanged) Rebuild();
             if (!fontReady && Time.unscaledTime >= nextFont)

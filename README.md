@@ -1,6 +1,6 @@
 # SilksongAndroid-Steam
 
-**Experimental ArmadaOS / Steam companion fork.** The current stage is a display and touch transport probe for the original Windows Steam game through Proton. The probe has been tested on an AYN Thor Max running ArmadaOS with Proton: rendered frames and touch acknowledgements both worked. Version 0.2.0's live area map was tested successfully on Silksong 1.1.33404. Version 0.3.0 adds an experimental upstream five-tab UI preview; save-modifying actions remain disabled and on-device testing is pending.
+**Experimental ArmadaOS / Steam companion fork.** The current stage is a display and touch transport probe for the original Windows Steam game through Proton. The probe has been tested on an AYN Thor Max running ArmadaOS with Proton: rendered frames and touch acknowledgements both worked. Version 0.2.0's live area map was tested successfully on Silksong 1.1.33404. Version 0.3.0's upstream five-tab UI also worked on-device, but introduced frame-time spikes. Version 0.4.0 schedules the companion cameras at a configurable frame rate and moves GPU readback (where supported) and JPEG transport off the synchronous rendering path. Save-modifying actions remain disabled. Performance of 0.4.0 is pending device testing.
 
 - [Steam probe installation, testing and roadmap](steam/README.md)
 - [Builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)

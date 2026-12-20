@@ -1,5 +1,9 @@
 using System;
 using System.Globalization;
+using System.Collections;
+using System.Threading;
+using UnityEngine.Rendering;
+using UnityEngine.Experimental.Rendering;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -8,7 +12,7 @@ using UnityEngine;
 
 namespace SilksongSteam
 {
-    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam dual-screen companion", "0.3.0")]
+    [BepInPlugin("io.github.frazse.silksongandroidsteam.probe", "Silksong Steam dual-screen companion", "0.4.0")]
     public sealed class Probe : BaseUnityPlugin
     {
         private UdpClient udp;
@@ -25,6 +29,12 @@ namespace SilksongSteam
         private ShellAdapter shell;
         private RenderTexture shellSmall;
         private Texture2D shellImage;
+        private bool asyncAvailable, readbackPending;
+        private int frameBusy, targetFps=15, workerError, deliveredFrames;
+        private byte[] rgba;
+        private RenderTexture retiredReadback;
+        private float nextReport;
+        private bool flipRows;
         private bool shellStarted, shellFailed;
         private bool mapDisabled;
         private bool mapStarted;
@@ -57,7 +67,14 @@ namespace SilksongSteam
                 cameraProbe.targetTexture = target;
                 cameraProbe.allowHDR = false;
                 cameraProbe.allowMSAA = false;
+                asyncAvailable = SystemInfo.supportsAsyncGPUReadback && Environment.GetEnvironmentVariable("SILKSCREEN_ASYNC") != "0";
+                if (int.TryParse(Environment.GetEnvironmentVariable("SILKSCREEN_FPS"), out int fps))
+                    targetFps=Mathf.Clamp(fps,5,30);
+                flipRows=Environment.GetEnvironmentVariable("SILKSCREEN_FLIP")=="1";
+                rgba=new byte[930*810*4];
                 nextFrame = Time.unscaledTime + 1.5f;
+                nextReport=Time.unscaledTime+10f;
+                Logger.LogInfo($"Shell transport: async={asyncAvailable}, target {targetFps} FPS (fallback 5 FPS).");
                 Logger.LogInfo($"Silksong Steam probe ready: Unity {Application.unityVersion}, displays {Display.displays.Length}, UDP {port}");
             }
             catch (Exception ex) { Fail(ex); }
@@ -90,6 +107,7 @@ namespace SilksongSteam
                         || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) continue;
                     touchX = x; touchY = y; ++touches;
                 }
+                bool captureDue = Time.unscaledTime >= nextFrame && Volatile.Read(ref frameBusy)==0;
                 RenderTexture shellTexture = null;
                 if (Environment.GetEnvironmentVariable("SILKSCREEN_MAP") != "0" &&
                     Environment.GetEnvironmentVariable("SILKSCREEN_UI") != "0" && !shellFailed)
@@ -102,10 +120,10 @@ namespace SilksongSteam
                             shell = new ShellAdapter(transform);
                             shellSmall = new RenderTexture(930,810,0,RenderTextureFormat.ARGB32);
                             shellSmall.Create();
-                            shellImage = new Texture2D(930,810,TextureFormat.RGB24,false);
+                            shellImage = new Texture2D(930,810,TextureFormat.RGBA32,false);
                             Logger.LogInfo("Upstream dual-screen shell initialized.");
                         }
-                        if (shell != null) shellTexture = shell.Tick();
+                        if (shell != null) shellTexture = shell.Tick(captureDue);
                     }
                     catch (Exception ex)
                     {
@@ -113,6 +131,21 @@ namespace SilksongSteam
                         Logger.LogWarning("Shell preview disabled; falling back to area map: " + ex);
                         ReleaseShell();
                     }
+                }
+                if (shellTexture != null)
+                {
+                    if (Time.unscaledTime >= nextReport)
+                    {
+                        Logger.LogInfo($"Shell transport: {Interlocked.Exchange(ref deliveredFrames,0)} frames in last 10s; async={asyncAvailable}");
+                        nextReport=Time.unscaledTime+10f;
+                    }
+                    if (Interlocked.Exchange(ref workerError,0)!=0) Logger.LogWarning("Shell background encoder/send failed; skipped frame.");
+                    if (captureDue && Interlocked.CompareExchange(ref frameBusy,1,0)==0)
+                    {
+                        nextFrame=Time.unscaledTime+1f/(asyncAvailable?targetFps:5);
+                        StartCoroutine(CaptureShell(shellTexture));
+                    }
+                    return;
                 }
                 RenderTexture mapTexture = null;
                 if (shellTexture == null && Environment.GetEnvironmentVariable("SILKSCREEN_MAP") != "0" && !mapDisabled)
@@ -148,14 +181,7 @@ namespace SilksongSteam
                 var previous = RenderTexture.active;
                 try
                 {
-                    if (shellTexture != null)
-                    {
-                        Graphics.Blit(shellTexture,shellSmall);
-                        RenderTexture.active = shellSmall;
-                        shellImage.ReadPixels(new Rect(0,0,930,810),0,0,false);
-                        shellImage.Apply(false);
-                    }
-                    else if (mapTexture != null)
+                    if (mapTexture != null)
                     {
                         RenderTexture.active = mapTexture;
                         mapImage.ReadPixels(new Rect(0, 0, 620, 540), 0, 0, false);
@@ -170,11 +196,6 @@ namespace SilksongSteam
                     }
                 }
                 finally { RenderTexture.active = previous; }
-                if (shellTexture != null)
-                {
-                    SendShellFrame();
-                    return;
-                }
                 byte[] header = Encoding.ASCII.GetBytes($"SDS1 {token} {++sequence} {touches} {mapState}\n");
                 Texture2D output = mapTexture != null ? mapImage : image;
                 byte[] jpg = ImageConversion.EncodeToJPG(output, 70);
@@ -199,29 +220,140 @@ namespace SilksongSteam
             Release();
         }
 
-        private void SendShellFrame()
+        // The game renders normally. Only scheduled frames enable the offscreen
+        // cameras; read back the completed frame after Unity draws all cameras.
+        private IEnumerator CaptureShell(RenderTexture source)
         {
-            byte[] jpg = ImageConversion.EncodeToJPG(shellImage,75);
-            const int chunkSize = 16000, maximum = chunkSize * 32;
-            if (jpg.Length > maximum) jpg = ImageConversion.EncodeToJPG(shellImage,45);
-            if (jpg.Length > maximum) return;
-            int seq=++sequence, count=(jpg.Length+chunkSize-1)/chunkSize;
-            for (int i=0; i<count; i++)
+            yield return new WaitForEndOfFrame();
+            if (shell == null || shellSmall == null || source == null || udp == null)
+            { Interlocked.Exchange(ref frameBusy,0); yield break; }
+            try
             {
-                int len=Math.Min(chunkSize,jpg.Length-i*chunkSize);
-                byte[] header=Encoding.ASCII.GetBytes($"SDS2 {token} {seq} {touches} shell {i} {count}\n");
-                byte[] packet=new byte[header.Length+len];
-                Buffer.BlockCopy(header,0,packet,0,header.Length);
-                Buffer.BlockCopy(jpg,i*chunkSize,packet,header.Length,len);
-                udp.Send(packet,packet.Length,panel);
+                Graphics.Blit(source,shellSmall);
+                if (asyncAvailable)
+                {
+                    readbackPending=true;
+                    AsyncGPUReadback.Request(shellSmall,0,TextureFormat.RGBA32,OnReadback);
+                }
+                else
+                {
+                    // Compatibility fallback. Copy CPU bytes without uploading
+                    // them back to the GPU; JPEG encoding still runs off-thread.
+                    var previous=RenderTexture.active;
+                    try
+                    {
+                        RenderTexture.active=shellSmall;
+                        shellImage.ReadPixels(new Rect(0,0,930,810),0,0,false);
+                        shellImage.GetRawTextureData<byte>().CopyTo(rgba);
+                    }
+                    finally { RenderTexture.active=previous; }
+                    QueueEncode();
+                }
             }
+            catch (Exception ex)
+            {
+                readbackPending=false;
+                asyncAvailable=false;
+                Interlocked.Exchange(ref frameBusy,0);
+                Logger.LogWarning("Shell capture failed, using 5 FPS compatibility readback: "+ex.Message);
+            }
+        }
+
+        private void OnReadback(AsyncGPUReadbackRequest req)
+        {
+            readbackPending=false;
+            try
+            {
+                if (req.hasError)
+                {
+                    asyncAvailable=false;
+                    Interlocked.Exchange(ref frameBusy,0);
+                    Logger.LogWarning("Async GPU readback failed; using 5 FPS compatibility mode.");
+                    return;
+                }
+                if (shell == null || udp == null)
+                { Interlocked.Exchange(ref frameBusy,0); return; }
+                var data=req.GetData<byte>();
+                if (data.Length!=rgba.Length) throw new InvalidOperationException("Unexpected RGBA readback size");
+                data.CopyTo(rgba);
+                QueueEncode();
+            }
+            catch (Exception ex)
+            {
+                asyncAvailable=false;
+                Interlocked.Exchange(ref frameBusy,0);
+                Logger.LogWarning("Async frame copy failed: "+ex.Message);
+            }
+            finally
+            {
+                if (retiredReadback != null)
+                {
+                    retiredReadback.Release();
+                    Destroy(retiredReadback);
+                    retiredReadback=null;
+                }
+            }
+        }
+
+        private void QueueEncode()
+        {
+            // The one-frame gate keeps the reusable RGBA buffer exclusively
+            // owned by this worker until encoding and UDP send both finish.
+            Socket socket=udp.Client;
+            var endpoint=panel;
+            string launchToken=token;
+            int seq=++sequence, nTouches=touches;
+            byte[] pixels=rgba;
+            bool flip=flipRows;
+            if (!ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (flip)
+                    {
+                        const int stride=930*4;
+                        byte[] row=new byte[stride];
+                        for(int y=0;y<405;y++)
+                        {
+                            int a=y*stride,b=(809-y)*stride;
+                            Buffer.BlockCopy(pixels,a,row,0,stride);
+                            Buffer.BlockCopy(pixels,b,pixels,a,stride);
+                            Buffer.BlockCopy(row,0,pixels,b,stride);
+                        }
+                    }
+                    // Unity documents EncodeArrayToJPG as thread-safe. No
+                    // Unity objects or textures are touched from this worker.
+                    byte[] jpg=ImageConversion.EncodeArrayToJPG(pixels,GraphicsFormat.R8G8B8A8_UNorm,930,810,0,72);
+                    const int chunkSize=16000, maximum=chunkSize*32;
+                    if (jpg.Length>maximum) jpg=ImageConversion.EncodeArrayToJPG(pixels,GraphicsFormat.R8G8B8A8_UNorm,930,810,0,45);
+                    if (jpg.Length>maximum) return;
+                    int count=(jpg.Length+chunkSize-1)/chunkSize;
+                    for (int i=0;i<count;i++)
+                    {
+                        int len=Math.Min(chunkSize,jpg.Length-i*chunkSize);
+                        byte[] header=Encoding.ASCII.GetBytes($"SDS2 {launchToken} {seq} {nTouches} shell {i} {count}\n");
+                        byte[] packet=new byte[header.Length+len];
+                        Buffer.BlockCopy(header,0,packet,0,header.Length);
+                        Buffer.BlockCopy(jpg,i*chunkSize,packet,header.Length,len);
+                        socket.SendTo(packet,endpoint);
+                    }
+                    Interlocked.Increment(ref deliveredFrames);
+                }
+                catch (Exception) { Interlocked.Exchange(ref workerError,1); }
+                finally { Interlocked.Exchange(ref frameBusy,0); }
+            })) Interlocked.Exchange(ref frameBusy,0);
         }
 
         private void ReleaseShell()
         {
             try { shell?.Dispose(); } catch (Exception ex) { Logger.LogWarning("Shell cleanup: " + ex); }
             shell=null;
-            if (shellSmall != null) { shellSmall.Release(); Destroy(shellSmall); shellSmall=null; }
+            if (shellSmall != null)
+            {
+                if (readbackPending) retiredReadback=shellSmall;
+                else { shellSmall.Release(); Destroy(shellSmall); }
+                shellSmall=null;
+            }
             if (shellImage != null) { Destroy(shellImage); shellImage=null; }
         }
 

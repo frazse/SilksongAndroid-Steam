@@ -219,6 +219,15 @@ public sealed class DsHudView : MonoBehaviour
                 Suspend();
                 return;
             }
+#if SILKSCREEN_STEAM
+            // Offscreen Steam canvas is deliberately rendered only on requested
+            // frames. Preserve the previous HUD image between captures.
+            if (!DsPresentation.RenderingFrame)
+            {
+                if (_capture != null) _capture.enabled = false;
+                return;
+            }
+#endif
             if (!CanPresent)
             {
                 Suspend();
