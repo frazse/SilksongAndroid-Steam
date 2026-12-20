@@ -1,5 +1,7 @@
 # Silksong Steam: Armada display probe (experimental)
 
+**Device verification:** the 0.1.0 probe was tested successfully on the AYN Thor Max in ArmadaOS Game Mode through Proton: the panel appeared, the colour field updated, and taps increased the acknowledgement count. The Unity version reported by BepInEx was 6000.0.61.7643309.
+
 Stage 0.1.0 is a **transport test**, not the complete dual-screen menus. It runs the existing Steam game through Proton with BepInEx and a native Qt 6 panel on ArmadaOS. It does not contain game assets, modify saves, move the HUD, or send any gameplay inputs.
 
 ## Prerequisites
@@ -38,8 +40,8 @@ The probe renders a synthetic 320x280 camera image at 5 FPS with synchronous rea
 
 ## Next stages
 
-1. Prove rendering and isolated touch across Proton and the second Gamescope instance.
-2. Adapt the upstream MIT dual-screen C# layout, data and map components from `tools/silksong-patches/src/dualscreen` to a BepInEx bootstrap. Replace Android-specific guards, presentation, input, and settings. Use offscreen camera output and a bounded transport; evaluate asynchronous GPU readback and lower-copy alternatives before increasing frame rate.
+1. **Confirmed on device:** rendering and touch round-trip across Proton and the second Gamescope instance. Performance and input isolation during gameplay still need broader testing.
+2. Match the Steam game version to the modding reference assemblies, then adapt the upstream MIT dual-screen C# layout, data and map components from `tools/silksong-patches/src/dualscreen` to a BepInEx bootstrap. Replace Android-specific guards, presentation, input, and settings. Use offscreen camera output and a bounded transport; evaluate asynchronous GPU readback and lower-copy alternatives before increasing frame rate.
 3. Read-only map and health first, retaining the game's existing HUD as fallback. Then inventory, crest, tasks and journal. Add interaction only after save safety and gameplay constraints are validated.
 
 Android sources remain unchanged. The native X11 bottom-window claim and launcher are adapted from [TwiceBaked-Steam](https://github.com/frazse/TwiceBaked-Steam) (MIT); see root LICENSE and LICENSE-TwiceBaked. No game assets or Steam credentials are bundled.

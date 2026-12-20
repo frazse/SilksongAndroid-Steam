@@ -1,6 +1,6 @@
 # SilksongAndroid-Steam
 
-**Experimental ArmadaOS / Steam companion fork.** The current stage is a display and touch transport probe for the original Windows Steam game through Proton. It is not yet a playable dual-screen menu port.
+**Experimental ArmadaOS / Steam companion fork.** The current stage is a display and touch transport probe for the original Windows Steam game through Proton. The probe has been tested on an AYN Thor Max running ArmadaOS with Proton: rendered frames and touch acknowledgements both worked. It is not yet a playable dual-screen menu port.
 
 - [Steam probe installation, testing and roadmap](steam/README.md)
 - [Builds](https://github.com/frazse/SilksongAndroid-Steam/actions/workflows/steam-probe.yml)
